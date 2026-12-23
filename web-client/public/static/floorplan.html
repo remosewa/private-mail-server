@@ -745,7 +745,7 @@ const State = {
   openings: [],   // {id, type:'door'|'window', wallId, t, width, swing:'left'|'right', label}
   furniture: [],  // {id, type:'rect'|'circle', x,y, width,height, rotation, label, color?, noFloor?}
   labels: [],     // {id, x,y, text, fontSize}
-  tilefills: [],  // {id, roomPoly:[{x,y}], shape:'square'|'hex', tileW,tileH, grout, offsetX,offsetY, baseColor,accentColor, painted:{"c,r":1}}
+  tilefills: [],  // {id, roomPoly:[{x,y}], shape:'square'|'hex', tileW,tileH, grout, offsetX,offsetY, rotation?, baseColor,accentColor, painted:{"c,r":1}}
 
   selected: null,    // {type, id} — the single selection (null when 0 or many)
   selection: [],     // array of {type, id} — full selection (marquee / multi)
@@ -1514,6 +1514,36 @@ function findRoomPolygon(px, py) {
 // Returns { cells:[{key, pts:[{x,y}…]}], bbox:{minX,minY,maxX,maxY}, truncated? }.
 const TILE_MAX_CELLS = 40000;
 
+// Pattern rotation: the tile lattice lives in "pattern space" and is rotated
+// by tf.rotation degrees about the room's bbox center. Painted keys are
+// lattice-indexed, so a design rotates along with the pattern.
+function tilePivot(tf) {
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+  for (const p of tf.roomPoly) {
+    minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
+  }
+  return { x: (minX + maxX) / 2, y: (minY + maxY) / 2 };
+}
+
+function tileToWorld(tf, x, y) {
+  const deg = tf.rotation || 0;
+  if (!deg) return { x, y };
+  const a = deg * Math.PI / 180, pv = tilePivot(tf);
+  const c = Math.cos(a), s = Math.sin(a);
+  const dx = x - pv.x, dy = y - pv.y;
+  return { x: pv.x + dx * c - dy * s, y: pv.y + dx * s + dy * c };
+}
+
+function tileFromWorld(tf, x, y) {
+  const deg = tf.rotation || 0;
+  if (!deg) return { x, y };
+  const a = -deg * Math.PI / 180, pv = tilePivot(tf);
+  const c = Math.cos(a), s = Math.sin(a);
+  const dx = x - pv.x, dy = y - pv.y;
+  return { x: pv.x + dx * c - dy * s, y: pv.y + dx * s + dy * c };
+}
+
 // Lattice parameters for a tilefill (pointy-top, odd-r offset for hex).
 function tileLattice(tf) {
   const grout = Math.max(0, tf.grout || 0);
@@ -1530,19 +1560,22 @@ function tileLattice(tf) {
 function tileCellPolygon(tf, c, r) {
   const ox = tf.offsetX || 0, oy = tf.offsetY || 0;
   const L = tileLattice(tf);
+  let pts;
   if (L.hex) {
     const cx = ox + ((r & 1) ? L.colSp / 2 : 0) + c * L.colSp;
     const cy = oy + r * L.rowSp;
-    const pts = [];
+    pts = [];
     for (let k = 0; k < 6; k++) { const a = (30 + 60 * k) * Math.PI / 180; pts.push({ x: cx + L.R * Math.cos(a), y: cy + L.R * Math.sin(a) }); }
-    return pts;
+  } else {
+    const x0 = ox + c * L.pw + L.grout / 2, y0 = oy + r * L.ph + L.grout / 2;
+    pts = [{ x: x0, y: y0 }, { x: x0 + L.w, y: y0 }, { x: x0 + L.w, y: y0 + L.h }, { x: x0, y: y0 + L.h }];
   }
-  const x0 = ox + c * L.pw + L.grout / 2, y0 = oy + r * L.ph + L.grout / 2;
-  return [{ x: x0, y: y0 }, { x: x0 + L.w, y: y0 }, { x: x0 + L.w, y: y0 + L.h }, { x: x0, y: y0 + L.h }];
+  return (tf.rotation || 0) ? pts.map(p => tileToWorld(tf, p.x, p.y)) : pts;
 }
 
 // Lattice index of the cell containing world point (wx,wy). Returns {c,r,key}.
 function tileCellAt(tf, wx, wy) {
+  ({ x: wx, y: wy } = tileFromWorld(tf, wx, wy));
   const ox = tf.offsetX || 0, oy = tf.offsetY || 0;
   const L = tileLattice(tf);
   if (L.hex) {
@@ -1564,33 +1597,45 @@ function tileCellAt(tf, wx, wy) {
 function tileFillCells(tf) {
   const poly = tf.roomPoly;
   if (!poly || poly.length < 3) return { cells: [], bbox: null };
+  // World bbox (for the grout backing rect / hit target).
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const p of poly) {
     minX = Math.min(minX, p.x); minY = Math.min(minY, p.y);
     maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y);
   }
   const bbox = { minX, minY, maxX, maxY };
+  // Cell iteration ranges come from the room's bbox in PATTERN space (the room
+  // polygon inverse-rotated), so rotated patterns still cover the whole room.
+  let pMinX = minX, pMinY = minY, pMaxX = maxX, pMaxY = maxY;
+  if (tf.rotation || 0) {
+    pMinX = pMinY = Infinity; pMaxX = pMaxY = -Infinity;
+    for (const p of poly) {
+      const q = tileFromWorld(tf, p.x, p.y);
+      pMinX = Math.min(pMinX, q.x); pMinY = Math.min(pMinY, q.y);
+      pMaxX = Math.max(pMaxX, q.x); pMaxY = Math.max(pMaxY, q.y);
+    }
+  }
   const cells = [];
   const ox = tf.offsetX || 0, oy = tf.offsetY || 0;
   const L = tileLattice(tf);
 
   if (L.hex) {
-    const r0 = Math.floor((minY - oy - L.s) / L.rowSp) - 1;
-    const r1 = Math.ceil((maxY - oy + L.s) / L.rowSp) + 1;
+    const r0 = Math.floor((pMinY - oy - L.s) / L.rowSp) - 1;
+    const r1 = Math.ceil((pMaxY - oy + L.s) / L.rowSp) + 1;
     for (let r = r0; r <= r1; r++) {
       const xoff = (r & 1) ? L.colSp / 2 : 0;
-      const c0 = Math.floor((minX - ox - xoff) / L.colSp) - 1;
-      const c1 = Math.ceil((maxX - ox - xoff) / L.colSp) + 1;
+      const c0 = Math.floor((pMinX - ox - xoff) / L.colSp) - 1;
+      const c1 = Math.ceil((pMaxX - ox - xoff) / L.colSp) + 1;
       for (let c = c0; c <= c1; c++) {
         cells.push({ key: `${c},${r}`, pts: tileCellPolygon(tf, c, r) });
         if (cells.length > TILE_MAX_CELLS) return { cells, bbox, truncated: true };
       }
     }
   } else {
-    const c0 = Math.floor((minX - ox) / L.pw) - 1;
-    const c1 = Math.ceil((maxX - ox) / L.pw) + 1;
-    const r0 = Math.floor((minY - oy) / L.ph) - 1;
-    const r1 = Math.ceil((maxY - oy) / L.ph) + 1;
+    const c0 = Math.floor((pMinX - ox) / L.pw) - 1;
+    const c1 = Math.ceil((pMaxX - ox) / L.pw) + 1;
+    const r0 = Math.floor((pMinY - oy) / L.ph) - 1;
+    const r1 = Math.ceil((pMaxY - oy) / L.ph) + 1;
     for (let r = r0; r <= r1; r++) {
       for (let c = c0; c <= c1; c++) {
         cells.push({ key: `${c},${r}`, pts: tileCellPolygon(tf, c, r) });
@@ -3487,8 +3532,12 @@ function handleSelectDrag(e, wp) {
     } else if (State.selected.type === 'tile') {
       const tf = State.getTileFill(State.selected.id);
       if (!tf) return;
-      tf.offsetX = State.dragOrig.offsetX + dx;
-      tf.offsetY = State.dragOrig.offsetY + dy;
+      // Offset lives in pattern space — rotate the world drag delta back so the
+      // pattern follows the cursor even when the pattern is rotated.
+      const a = -((tf.rotation || 0) * Math.PI) / 180;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      tf.offsetX = State.dragOrig.offsetX + (dx * ca - dy * sa);
+      tf.offsetY = State.dragOrig.offsetY + (dx * sa + dy * ca);
     }
   } else if (State.dragType === 'resize' && State.selected.type === 'furniture') {
     const f = State.getFurniture(State.selected.id);
@@ -4531,6 +4580,28 @@ function updatePropertiesPanel() {
       val => { tf.grout = parseFloat(val) || 0; refresh(); });
     addPropColor(content, 'Base color', tf.baseColor, val => { tf.baseColor = val; render(); });
     addPropColor(content, 'Accent color', tf.accentColor, val => { tf.accentColor = val; render(); });
+
+    // Pattern rotation: type any angle, or step by 45°
+    addPropRow(content, 'Rotation °', tf.rotation || 0, val => {
+      const v = parseFloat(val);
+      if (!isNaN(v)) { Undo.push(); tf.rotation = ((v % 360) + 360) % 360; render(); updatePropertiesPanel(); }
+    });
+    const rotRow = document.createElement('div');
+    rotRow.style.cssText = 'display:flex;gap:6px;margin-top:4px';
+    for (const [label, delta] of [['⟲ −45°', -45], ['⟳ +45°', 45]]) {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.style.cssText = 'flex:1;padding:5px 0;background:#1a1a2e;border:1px solid #0f3460;border-radius:4px;color:#aac;font-size:12px;cursor:pointer';
+      b.addEventListener('click', () => {
+        Undo.push();
+        tf.rotation = ((((tf.rotation || 0) + delta) % 360) + 360) % 360;
+        render();
+        updatePropertiesPanel();
+      });
+      rotRow.appendChild(b);
+    }
+    content.appendChild(rotRow);
+
     addPropRow(content, 'Offset', `${fmtFt(tf.offsetX || 0)}, ${fmtFt(tf.offsetY || 0)}`, null, true);
 
     // Area breakdown

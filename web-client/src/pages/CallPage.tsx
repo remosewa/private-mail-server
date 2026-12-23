@@ -13,6 +13,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { useChimeCall, parseExternalUserId, type CallTile } from '../hooks/useChimeCall';
+import { getHostToken } from '../api/calls';
 import { useSettingsStore } from '../store/settingsStore';
 import { useAuthStore } from '../store/authStore';
 
@@ -351,7 +352,16 @@ function ControlButton({ onClick, active, danger, title, children }: {
 }
 
 export default function CallPage({ callId }: { callId: string }) {
-  const [hostToken] = useState(() => readHostToken(callId));
+  // Fragment host link (instant calls) takes precedence. Otherwise, a signed-in
+  // owner is recognised as host by the server — no special link needed.
+  const [hostToken, setHostToken] = useState<string | null>(() => readHostToken(callId));
+  const accessToken = useAuthStore(s => s.accessToken);
+  useEffect(() => {
+    if (hostToken || !accessToken) return;
+    let cancelled = false;
+    getHostToken(callId).then(t => { if (!cancelled && t) setHostToken(t); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [callId, accessToken, hostToken]);
   const {
     status, error, tiles, participantCount, localPreview,
     micOn, camOn, sharingScreen, hasCamera, hasMic,

@@ -21,6 +21,7 @@ interface Props {
   recipients: string[];                    // array of "Name <addr>" or "addr" strings
   onChange: (recipients: string[]) => void;
   autoFocus?: boolean;
+  placeholder?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -60,7 +61,7 @@ export function extractAddress(s: string): string {
 // Component
 // ---------------------------------------------------------------------------
 
-export default function RecipientInput({ label, recipients, onChange, autoFocus }: Props) {
+export default function RecipientInput({ label, recipients, onChange, autoFocus, placeholder }: Props) {
   const [inputValue, setInputValue] = useState('');
   const [suggestions, setSuggestions] = useState<Contact[]>([]);
   const [activeIdx, setActiveIdx] = useState(-1);
@@ -148,7 +149,7 @@ export default function RecipientInput({ label, recipients, onChange, autoFocus 
   return (
     <div className="relative flex flex-wrap items-center gap-1 px-3 py-1.5 min-h-[34px]">
       {/* Label */}
-      <span className="text-xs font-medium text-gray-400 w-10 shrink-0">{label}</span>
+      {label && <span className="text-xs font-medium text-gray-400 w-10 shrink-0">{label}</span>}
 
       {/* Chips */}
       {recipients.map((r, i) => (
@@ -186,7 +187,7 @@ export default function RecipientInput({ label, recipients, onChange, autoFocus 
             setSuggestions([]);
           }, 150);
         }}
-        placeholder={recipients.length === 0 ? 'Recipients' : ''}
+        placeholder={recipients.length === 0 ? (placeholder ?? 'Recipients') : ''}
         className="flex-1 min-w-[120px] py-0.5 bg-transparent focus:outline-none text-sm"
         aria-autocomplete="list"
         aria-expanded={suggestions.length > 0}

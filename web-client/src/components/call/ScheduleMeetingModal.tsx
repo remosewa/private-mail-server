@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { scheduleCall, type ScheduleMeetingResponse } from '../../api/calls';
+import RecipientInput, { extractAddress } from '../compose/RecipientInput';
 
 interface Props {
   onClose: () => void;
@@ -21,16 +22,17 @@ export default function ScheduleMeetingModal({ onClose }: Props) {
   const [title, setTitle] = useState('');
   const [startLocal, setStartLocal] = useState(defaultStartLocal);
   const [duration, setDuration] = useState(30);
-  const [attendeesText, setAttendeesText] = useState('');
+  // Recipients as "Name <addr>" / "addr" strings, same format compose uses.
+  const [recipients, setRecipients] = useState<string[]>([]);
   const [notes, setNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState<ScheduleMeetingResponse | null>(null);
   const [copied, setCopied] = useState(false);
 
-  // Split on commas / whitespace / newlines into candidate addresses.
-  const attendees = attendeesText.split(/[\s,]+/).map(s => s.trim()).filter(Boolean);
-  const invalid = attendees.filter(a => !EMAIL_RE.test(a));
+  // Extract the bare email from each chip ("Name <addr>" → "addr"); dedupe.
+  const attendees = Array.from(new Set(recipients.map(extractAddress).filter(Boolean)));
+  const invalid = recipients.filter(r => !EMAIL_RE.test(extractAddress(r)));
   const canSubmit =
     title.trim().length > 0 &&
     !!startLocal &&
@@ -51,6 +53,7 @@ export default function ScheduleMeetingModal({ onClose }: Props) {
         durationMinutes: duration,
         attendees,
         notes: notes.trim() || undefined,
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
       });
       setResult(res);
     } catch (err) {
@@ -63,9 +66,9 @@ export default function ScheduleMeetingModal({ onClose }: Props) {
     }
   }
 
-  function copyHostLink() {
+  function copyLink() {
     if (!result) return;
-    void navigator.clipboard.writeText(result.hostUrl).then(() => {
+    void navigator.clipboard.writeText(result.joinUrl).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     });
@@ -96,14 +99,14 @@ export default function ScheduleMeetingModal({ onClose }: Props) {
           <div className="p-5 flex flex-col gap-4 overflow-y-auto">
             <p className="text-sm text-gray-600 dark:text-gray-300">
               Calendar invites were emailed to {result.invited.length} {result.invited.length === 1 ? 'person' : 'people'} and yourself.
-              Everyone gets a link to join at the scheduled time.
+              Everyone uses the same link to join at the scheduled time — you'll join as host automatically because you're signed in.
             </p>
             <div className="flex flex-col gap-1.5">
-              <span className="text-xs font-medium text-gray-500 dark:text-gray-400">Your host link (keep this — it lets you start & control the call)</span>
+              <span className="text-xs font-medium text-gray-500 dark:text-gray-400">Meeting link</span>
               <div className="flex items-center gap-2">
-                <input readOnly value={result.hostUrl} className={inputClass + ' flex-1 text-xs'} onFocus={e => e.currentTarget.select()} />
+                <input readOnly value={result.joinUrl} className={inputClass + ' flex-1 text-xs'} onFocus={e => e.currentTarget.select()} />
                 <button
-                  onClick={copyHostLink}
+                  onClick={copyLink}
                   className="shrink-0 px-3 py-2 text-sm font-medium bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors"
                 >
                   {copied ? 'Copied' : 'Copy'}
@@ -155,19 +158,21 @@ export default function ScheduleMeetingModal({ onClose }: Props) {
               </label>
             </div>
 
-            <label className="flex flex-col gap-1.5">
+            <div className="flex flex-col gap-1.5">
               <span className="text-xs font-medium text-gray-600 dark:text-gray-300">Attendees</span>
-              <textarea
-                value={attendeesText}
-                onChange={e => setAttendeesText(e.target.value)}
-                placeholder="Email addresses, separated by commas or spaces"
-                rows={2}
-                className={inputClass + ' resize-none'}
-              />
+              <div className="rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800
+                              text-gray-900 dark:text-gray-100 focus-within:border-blue-500">
+                <RecipientInput
+                  label=""
+                  recipients={recipients}
+                  onChange={setRecipients}
+                  placeholder="Add people by name or email"
+                />
+              </div>
               {invalid.length > 0 && (
-                <span className="text-xs text-red-500">Not a valid email: {invalid.join(', ')}</span>
+                <span className="text-xs text-red-500">Not a valid email: {invalid.map(extractAddress).join(', ')}</span>
               )}
-            </label>
+            </div>
 
             <label className="flex flex-col gap-1.5">
               <span className="text-xs font-medium text-gray-600 dark:text-gray-300">Notes (optional)</span>

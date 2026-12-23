@@ -55,6 +55,20 @@ export async function endCall(callId: string, hostToken: string): Promise<void> 
   await apiClient.delete(`/calls/${callId}`, { params: { hostToken } });
 }
 
+/**
+ * If the signed-in user owns this call, the server mints a host token so they
+ * join as host — no special link required. Returns null for non-owners (they
+ * join as a guest) or when not signed in.
+ */
+export async function getHostToken(callId: string): Promise<string | null> {
+  try {
+    const { data } = await apiClient.get<{ hostToken: string }>(`/calls/${callId}/host-token`);
+    return data.hostToken ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export interface ScheduleMeetingInput {
   title: string;
   /** ISO 8601 start time (UTC). */
@@ -62,6 +76,8 @@ export interface ScheduleMeetingInput {
   durationMinutes: number;
   attendees: string[];
   notes?: string;
+  /** IANA timezone (e.g. "America/Chicago") so the invite email shows local time. */
+  timeZone?: string;
 }
 
 export interface ScheduleMeetingResponse {

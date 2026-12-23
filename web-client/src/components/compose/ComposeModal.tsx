@@ -542,7 +542,29 @@ export default function ComposePane() {
           : await decryptBlob(attBuf, privateKey);
         const attMeta = decodeJson<Array<{ filename: string; size: number; contentType: string; attachmentId: string; contentId?: string }>>(attPlain);
 
-        const toForward = attMeta.filter(a => !a.contentId);
+        // Only skip attachments that are genuinely inline — i.e. their Content-ID
+        // is referenced by a cid: link in the body. A Content-ID alone does NOT
+        // mean inline; plenty of real attachments (especially images) carry one,
+        // and those must still be forwarded.
+        const referencedCids = new Set<string>();
+        try {
+          const bodyBuf = await getEmailBody(srcUlid);
+          const bodyPlain = srcEmailKey
+            ? new Uint8Array(await decryptAttachment(bodyBuf, srcEmailKey))
+            : await decryptBlob(bodyBuf, privateKey);
+          const { htmlBody } = decodeJson<{ htmlBody?: string }>(bodyPlain);
+          for (const m of (htmlBody ?? '').matchAll(/cid:([^"'>\s)]+)/gi)) {
+            referencedCids.add(m[1]!.trim().toLowerCase().replace(/^<|>$/g, ''));
+          }
+        } catch { /* no body / decode failed — fall back to forwarding everything */ }
+
+        const isInline = (a: { contentId?: string }): boolean => {
+          if (!a.contentId) return false;
+          const cid = a.contentId.trim().toLowerCase().replace(/^<|>$/g, '');
+          return referencedCids.has(cid) || referencedCids.has(cid.split('@')[0]!);
+        };
+
+        const toForward = attMeta.filter(a => !isInline(a));
         if (toForward.length === 0) return;
 
         const entries: AttachmentEntry[] = toForward.map(a => ({

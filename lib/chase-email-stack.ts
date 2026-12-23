@@ -1210,6 +1210,7 @@ export class PrivateMailStack extends cdk.Stack {
       [apigatewayv2.HttpMethod.POST, '/client-logs'],
       [apigatewayv2.HttpMethod.POST, '/calls'],
       [apigatewayv2.HttpMethod.POST, '/calls/schedule'],
+      [apigatewayv2.HttpMethod.GET, '/calls/{callId}/host-token'],
       [apigatewayv2.HttpMethod.GET, '/ai/config'],
     ];
     for (const [method, routePath] of protectedRoutes) {

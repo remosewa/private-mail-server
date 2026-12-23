@@ -45,7 +45,7 @@ const ses = new SESClient({});
 const EMAILS_TABLE = process.env.EMAILS_TABLE_NAME!;
 const USERS_TABLE = process.env.USERS_TABLE_NAME!;
 const REGION = process.env.AWS_REGION!;
-const WEB_DOMAIN = process.env.RECIPIENT_DOMAIN!; // web app + SES-verified mail domain
+const WEB_DOMAIN = process.env.SES_FROM_DOMAIN!; // web app + SES-verified mail domain
 const CALL_TTL_SECONDS = 24 * 60 * 60; // call links expire after 24h
 
 function json(status: number, body: unknown): ApiResult {
@@ -265,6 +265,38 @@ export async function handleEndCall(event: ApiEvent): Promise<ApiResult> {
 }
 
 // ---------------------------------------------------------------------------
+// GET /calls/{callId}/host-token   (JWT) — owner-only host recognition
+// ---------------------------------------------------------------------------
+
+/**
+ * The call's owner is recognised as host by their login — no special host link
+ * is ever shared. This mints a fresh host token for the authenticated owner and
+ * stores only its hash, so the client can join with host privileges. Returns
+ * 403 for anyone who isn't the owner (they simply join as a guest).
+ */
+export async function handleGetHostToken(event: ApiEvent): Promise<ApiResult> {
+  const userId = getUserId(event);
+  if (!userId) return json(401, { error: 'Unauthorized' });
+
+  const callId = event.pathParameters?.['callId'];
+  if (!callId || !/^[0-9A-Za-z]{1,64}$/.test(callId)) return json(400, { error: 'Invalid call ID' });
+
+  const record = await getCallRecord(callId);
+  if (!record) return json(404, { error: 'Call not found or ended' });
+  if (record.ownerId !== userId) return json(403, { error: 'Not the meeting owner' });
+
+  const hostToken = randomBytes(32).toString('base64url');
+  await ddb.send(new UpdateItemCommand({
+    TableName: EMAILS_TABLE,
+    Key: marshall({ PK: `CALL#${callId}`, SK: 'CALL' }),
+    UpdateExpression: 'SET hostTokenHash = :h',
+    ExpressionAttributeValues: marshall({ ':h': sha256Hex(hostToken) }),
+  }));
+
+  return json(200, { hostToken });
+}
+
+// ---------------------------------------------------------------------------
 // POST /calls/schedule   — schedule a meeting for later and email invites
 // ---------------------------------------------------------------------------
 
@@ -390,7 +422,7 @@ export async function handleScheduleCall(event: ApiEvent): Promise<ApiResult> {
   const userId = getUserId(event);
   if (!userId) return json(401, { error: 'Unauthorized' });
 
-  let body: { title?: string; startsAt?: string; durationMinutes?: number; attendees?: string[]; notes?: string };
+  let body: { title?: string; startsAt?: string; durationMinutes?: number; attendees?: string[]; notes?: string; timeZone?: string };
   try {
     body = JSON.parse(event.body ?? '{}');
   } catch {
@@ -456,7 +488,19 @@ export async function handleScheduleCall(event: ApiEvent): Promise<ApiResult> {
     callId, title, start, end, notes, organizerName, organizerEmail, attendees, joinUrl,
   });
 
-  const whenText = start.toLocaleString('en-US', { timeZone: 'UTC', dateStyle: 'full', timeStyle: 'short' }) + ' UTC';
+  // Format the human-readable time in the organizer's timezone (the browser
+  // sends it). Falls back to UTC if it's missing or not a valid IANA zone.
+  const whenText = ((): string => {
+    const opts: Intl.DateTimeFormatOptions = {
+      weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
+      hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+    };
+    try {
+      return new Intl.DateTimeFormat('en-US', { ...opts, timeZone: body.timeZone || 'UTC' }).format(start);
+    } catch {
+      return new Intl.DateTimeFormat('en-US', { ...opts, timeZone: 'UTC' }).format(start);
+    }
+  })();
   const textBody = [
     `You're invited to: ${title}`,
     ``,

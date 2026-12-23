@@ -62,7 +62,7 @@ import { listFilters, getFilter, putFilter, deleteFilter } from './routes/filter
 import { handleGetSettings, handlePutSettings } from './routes/settings';
 import { handleAdminListUsers, handleAdminCreateInvite, handleAdminListInvites, handleAdminInvalidateInvite } from './routes/admin';
 import { handleClientLogs } from './routes/logs';
-import { handleCreateCall, handleJoinCall, handleEndCall, handleScheduleCall } from './routes/calls';
+import { handleCreateCall, handleJoinCall, handleEndCall, handleScheduleCall, handleGetHostToken } from './routes/calls';
 import { handleAiConfig } from './routes/ai';
 
 export const handler = async (
@@ -124,6 +124,7 @@ export const handler = async (
       case 'POST /client-logs':                                    return await handleClientLogs(event);
       case 'POST /calls':                                          return await handleCreateCall(event);
       case 'POST /calls/schedule':                                 return await handleScheduleCall(event);
+      case 'GET /calls/{callId}/host-token':                       return await handleGetHostToken(event);
       case 'GET /calls/{callId}/join':                             return await handleJoinCall(event);
       case 'DELETE /calls/{callId}':                               return await handleEndCall(event);
       case 'GET /ai/config':                                       return await handleAiConfig(event);
