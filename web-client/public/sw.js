@@ -93,9 +93,11 @@ function loadPrivateKey(userId) {
 self.addEventListener('push', e => {
     const data = e.data?.json() ?? {};
 
-    // Match the server-side TTL (4 hours). A notification held by the push
-    // service while the device is offline should still show on delivery.
-    const STALE_THRESHOLD_MS = 4 * 60 * 60 * 1000;
+    // Pushes queue up while a device is asleep and all arrive when it wakes.
+    // Computers skip anything older than a few minutes; phones keep the full
+    // server-side TTL (4 hours), since they are often offline for a while.
+    const isPhone = /Android|iPhone|iPad|Mobile/i.test(self.navigator.userAgent);
+    const STALE_THRESHOLD_MS = isPhone ? 4 * 60 * 60 * 1000 : 10 * 60 * 1000;
     const isStale = data.sentAt
         ? (Date.now() - new Date(data.sentAt).getTime()) > STALE_THRESHOLD_MS
         : false; // No sentAt = old server, always show
@@ -105,12 +107,15 @@ self.addEventListener('push', e => {
             clients.forEach(client => client.postMessage({ type: 'NEW_EMAIL', ulid: data.ulid }));
 
             if (isStale) {
-                // Browser requires showNotification when no clients are open — show a silent
-                // placeholder that closes immediately to satisfy the push API contract.
-                if (!clients.length) {
-                    await self.registration.showNotification('', { silent: true, tag: 'stale-discard' });
-                    const stale = await self.registration.getNotifications({ tag: 'stale-discard' });
-                    stale.forEach(n => n.close());
+                // Browsers require a notification for every push unless the app is on
+                // screen, so fold the backlog into one quiet notification. The shared
+                // tag without renotify means later ones replace it without alerting.
+                if (!clients.some(c => c.visibilityState === 'visible')) {
+                    await self.registration.showNotification('New email while you were away', {
+                        icon: '/icon-192.png',
+                        tag: 'missed-email',
+                        silent: true,
+                    });
                 }
                 return;
             }

@@ -132,6 +132,9 @@ const VAPID_PRIVATE_KEY_PARAM = process.env.VAPID_PRIVATE_KEY_PARAM!;
 // Domain used to identify the local recipient when To header contains a forwarded address
 const RECIPIENT_DOMAIN = (process.env.RECIPIENT_DOMAIN ?? '').toLowerCase();
 
+// Notifications are dropped if not delivered in this time, and never sent for older mail.
+const PUSH_TTL_SECONDS = 4 * 3600;
+
 // ---------------------------------------------------------------------------
 // Cold-start: fetch VAPID private key from SSM and configure web-push.
 // This runs once per Lambda container; subsequent invocations reuse the result.
@@ -346,7 +349,7 @@ const listUnsubscribePost = luPostLine
 
     // Extract ALL addresses on our domain (deduplicated)
     const localAddresses = RECIPIENT_DOMAIN
-      ? [...new Set(allCandidates.filter(a => a.toLowerCase().endsWith(`@${RECIPIENT_DOMAIN}`)))]
+      ? [...new Set(allCandidates.map(a => a.toLowerCase()).filter(a => a.endsWith(`@${RECIPIENT_DOMAIN}`)))]
       : [];
     
     // If no local addresses found, fall back to first candidate (backward compatibility)
@@ -613,7 +616,9 @@ async function processEmailForRecipient(params: ProcessRecipientParams): Promise
   }
 
   // ── 10. Send Web Push ─────────────────────────────────────────────────────
-  if (!isSpam && !isMigration) {
+  // Skip old mail (delayed delivery or reprocessed failures): it isn't news.
+  const isOldMail = Date.now() - new Date(receivedAt).getTime() > PUSH_TTL_SECONDS * 1000;
+  if (!isSpam && !isMigration && !isOldMail) {
     try {
       const pushSubs = await fetchPushSubscriptions(userId);
       const payload = JSON.stringify({
@@ -695,7 +700,7 @@ async function sendPushNotification(
     await webpush.sendNotification(
       { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
       payload,
-      { TTL: 4 * 3600 }, // Drop notification if not delivered within 4 hours
+      { TTL: PUSH_TTL_SECONDS },
     );
   } catch (err: unknown) {
     const statusCode = (err as { statusCode?: number }).statusCode;
@@ -763,13 +768,14 @@ async function resolveThreadId(
 // DynamoDB helper
 // ---------------------------------------------------------------------------
 
+// Addresses are stored lowercase, but senders may use any case (CHASE@EXAMPLE.COM).
 async function lookupUserByEmail(email: string): Promise<UserRecord | null> {
   const res = await ddb.send(
     new QueryCommand({
       TableName: USERS_TABLE,
       IndexName: 'UserEmailIndex',
       KeyConditionExpression: 'email = :email',
-      ExpressionAttributeValues: marshall({ ':email': email }),
+      ExpressionAttributeValues: marshall({ ':email': email.toLowerCase() }),
       Limit: 1,
     }),
   );

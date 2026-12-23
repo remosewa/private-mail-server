@@ -75,7 +75,9 @@ export async function handleRegister(event: ApiEvent): Promise<ApiResult> {
     return json(400, { error: 'Invalid JSON body' });
   }
 
-  const { inviteCode, username, email, publicKey, encryptedPrivateKey, argon2Salt, password, recoveryEncryptedPrivateKey, cognitoRecoveryPassword } = body;
+  const { inviteCode, username, publicKey, encryptedPrivateKey, argon2Salt, password, recoveryEncryptedPrivateKey, cognitoRecoveryPassword } = body;
+  // Stored lowercase so incoming mail matches regardless of the case senders use.
+  const email = body.email?.toLowerCase();
   if (!inviteCode || !username || !email || !publicKey || !encryptedPrivateKey || !argon2Salt || !password) {
     return json(400, { error: 'Missing required fields: inviteCode, username, email, publicKey, encryptedPrivateKey, argon2Salt, password' });
   }

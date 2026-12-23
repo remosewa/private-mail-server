@@ -651,10 +651,16 @@ for (const hit of hitMap.values()) {
     });
   }, [emailFilter, bodyMatchUlids]);
   
-  const visibleEmails = applyFilters(searchResults ?? allEmails);
+  const visibleEmails = useMemo(
+    () => applyFilters(searchResults ?? allEmails),
+    [applyFilters, searchResults, allEmails],
+  );
   
   // Apply thread grouping if enabled
-  const displayItems: EmailOrThread[] = prepareEmailsForDisplay(visibleEmails, threadViewEnabled);
+  const displayItems: EmailOrThread[] = useMemo(
+    () => prepareEmailsForDisplay(visibleEmails, threadViewEnabled),
+    [visibleEmails, threadViewEnabled],
+  );
   
   const selectionActive = selectedUlids.size > 0;
   
@@ -664,9 +670,18 @@ for (const hit of hitMap.values()) {
     return ulids.every(ulid => selectedUlids.has(ulid));
   });
 
+  // Row heights vary (unread dot, labels), so cache them per email. The default
+  // is per index, which gives rows the wrong height when a new email shifts the list.
+  const getItemKey = useCallback((index: number) => {
+    const item = displayItems[index];
+    if (!item) return index;
+    return item.isThread ? item.threadId : item.ulid;
+  }, [displayItems]);
+
   // Virtualizer for efficient rendering of large lists
   const rowVirtualizer = useVirtualizer({
     count: displayItems.length,
+    getItemKey,
     getScrollElement: () => parentRef.current,
     estimateSize: () => 80, // Approximate height of ThreadRow
     overscan: 5, // Render 5 extra items above/below viewport
@@ -1438,11 +1453,10 @@ for (const hit of hitMap.values()) {
               const item = displayItems[virtualRow.index];
               const ulids = getUlidsFromItem(item);
               const isChecked = ulids.every(ulid => selectedUlids.has(ulid));
-              const key = item.isThread ? item.threadId : item.ulid;
               
               return (
                 <div
-                  key={key}
+                  key={virtualRow.key}
                   data-index={virtualRow.index}
                   ref={rowVirtualizer.measureElement}
                   style={{
